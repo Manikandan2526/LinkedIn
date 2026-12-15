@@ -117,11 +117,16 @@ body{min-height:100vh;background:var(--background);font-family:"Segoe UI",Arial,
 /* ===== ANIMATED EMOJI ===== */
 .big-emoji{display:flex;gap:4px;align-items:center;margin:2px 0}
 .row.mine .big-emoji{justify-content:flex-end}
-.big-emoji-item{display:inline-flex;width:64px;height:64px;align-items:center;justify-content:center}
+.big-emoji-item{position:relative;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;cursor:zoom-in;transition:transform .18s ease}
+.row.mine .big-emoji-item{transform-origin:right center}
+.row.theirs .big-emoji-item{transform-origin:left center}
 .big-emoji-item img{width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none}
-.big-emoji-item.pop{animation:emojiPop .45s cubic-bezier(.34,1.56,.64,1) both}
-.big-emoji-item.fallback{font-size:46px;line-height:1;animation:emojiWiggle 1.6s ease-in-out infinite}
-.big-emoji-item.fallback.pop{animation:emojiPop .45s cubic-bezier(.34,1.56,.64,1) both,emojiWiggle 1.6s ease-in-out .5s infinite}
+.big-emoji-item.pop{animation:emojiPop .45s cubic-bezier(.34,1.56,.64,1) backwards}
+.big-emoji-item.fallback{font-size:20px;line-height:1;animation:emojiWiggle 1.6s ease-in-out infinite}
+.big-emoji-item.fallback.pop{animation:emojiPop .45s cubic-bezier(.34,1.56,.64,1) backwards,emojiWiggle 1.6s ease-in-out .5s infinite}
+/* small by default for privacy; show big on hover (or tap on a phone) */
+.big-emoji-item:hover,.big-emoji-item.enlarged{transform:scale(2.6);z-index:6}
+.big-emoji-item.fallback:hover,.big-emoji-item.fallback.enlarged{animation:none}
 @keyframes emojiPop{from{transform:scale(.2) rotate(-12deg);opacity:0}to{transform:scale(1) rotate(0);opacity:1}}
 @keyframes emojiWiggle{0%,100%{transform:rotate(0) scale(1)}25%{transform:rotate(-8deg) scale(1.08)}50%{transform:scale(1.12)}75%{transform:rotate(8deg) scale(1.08)}}
 .emoji-panel button,.react-picker button{transition:transform .12s ease}
@@ -927,6 +932,8 @@ p.sub{font-size:12px;color:var(--sub);line-height:18px;margin:0}
     parts.forEach((g, i) => {
       const holder = document.createElement('span');
       holder.className = 'big-emoji-item' + (isNew ? ' pop' : '');
+      // Phones have no hover: tap to enlarge, tap again to shrink
+      holder.addEventListener('click', (e) => { e.stopPropagation(); holder.classList.toggle('enlarged'); });
       if (isNew) holder.style.animationDelay = (i * 0.08) + 's';
       const showText = () => { holder.textContent = g; holder.classList.add('fallback'); };
 
