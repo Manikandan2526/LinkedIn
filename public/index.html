@@ -114,6 +114,23 @@ body{min-height:100vh;background:var(--background);font-family:"Segoe UI",Arial,
 
 .empty{margin:auto;text-align:center;color:var(--sub);font-size:12px;padding:0 30px;line-height:18px}
 
+/* ===== ANIMATED EMOJI ===== */
+.big-emoji{display:flex;gap:4px;align-items:center;margin:2px 0}
+.row.mine .big-emoji{justify-content:flex-end}
+.big-emoji-item{display:inline-flex;width:64px;height:64px;align-items:center;justify-content:center}
+.big-emoji-item img{width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none}
+.big-emoji-item.pop{animation:emojiPop .45s cubic-bezier(.34,1.56,.64,1) both}
+.big-emoji-item.fallback{font-size:46px;line-height:1;animation:emojiWiggle 1.6s ease-in-out infinite}
+.big-emoji-item.fallback.pop{animation:emojiPop .45s cubic-bezier(.34,1.56,.64,1) both,emojiWiggle 1.6s ease-in-out .5s infinite}
+@keyframes emojiPop{from{transform:scale(.2) rotate(-12deg);opacity:0}to{transform:scale(1) rotate(0);opacity:1}}
+@keyframes emojiWiggle{0%,100%{transform:rotate(0) scale(1)}25%{transform:rotate(-8deg) scale(1.08)}50%{transform:scale(1.12)}75%{transform:rotate(8deg) scale(1.08)}}
+.emoji-panel button,.react-picker button{transition:transform .12s ease}
+.emoji-panel button:hover,.react-picker button:hover{transform:scale(1.3)}
+@media (prefers-reduced-motion:reduce){
+  .big-emoji-item.pop,.big-emoji-item.fallback,.big-emoji-item.fallback.pop{animation:none}
+  .emoji-panel button:hover,.react-picker button:hover{transform:none}
+}
+
 /* ===== IMAGE ===== */
 .image-thumb{display:flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);cursor:pointer;margin-top:2px;max-width:180px}
 .image-thumb:hover{background:var(--hover)}
@@ -873,6 +890,68 @@ p.sub{font-size:12px;color:var(--sub);line-height:18px;margin:0}
   });
   jumpBtn.addEventListener('click', scrollToBottom);
 
+  // ---- Animated emojis ----
+  // A message made of only 1–3 emojis is shown large and animated.
+  // Animations are Google's Noto animated emoji, loaded from fonts.gstatic.com.
+  // Set this to false to load NOTHING from outside: emojis then use a built-in
+  // wiggle animation instead.
+  const ANIMATED_EMOJI_ENABLED = true;
+  const NOTO_BASE = 'https://fonts.gstatic.com/s/e/notoemoji/latest/';
+  const graphemeSegmenter = (typeof Intl !== 'undefined' && Intl.Segmenter)
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  const poppedIds = new Set(); // so the pop-in plays once per message, not on every redraw
+
+  function splitGraphemes(s) {
+    return graphemeSegmenter ? Array.from(graphemeSegmenter.segment(s), x => x.segment) : Array.from(s);
+  }
+
+  function emojiOnlyList(text) {
+    const t = (text || '').trim();
+    if (!t || t.length > 40) return null;
+    const parts = splitGraphemes(t).filter(g => g.trim() !== '');
+    if (!parts.length || parts.length > 3) return null;
+    return parts.every(g => /\p{Extended_Pictographic}/u.test(g)) ? parts : null;
+  }
+
+  function animatedEmojiUrls(g) {
+    const cps = Array.from(g).map(c => c.codePointAt(0).toString(16));
+    const full = cps.join('_');
+    const noVs = cps.filter(c => c !== 'fe0f').join('_');
+    const names = noVs !== full ? [full, noVs] : [full];
+    return names.map(n => NOTO_BASE + n + '/512.gif');
+  }
+
+  function buildBigEmoji(parts, isNew) {
+    const wrap = document.createElement('div');
+    wrap.className = 'big-emoji';
+    parts.forEach((g, i) => {
+      const holder = document.createElement('span');
+      holder.className = 'big-emoji-item' + (isNew ? ' pop' : '');
+      if (isNew) holder.style.animationDelay = (i * 0.08) + 's';
+      const showText = () => { holder.textContent = g; holder.classList.add('fallback'); };
+
+      if (!ANIMATED_EMOJI_ENABLED) {
+        showText();
+      } else {
+        const urls = animatedEmojiUrls(g);
+        let n = 0;
+        const img = document.createElement('img');
+        img.alt = g;
+        img.draggable = false;
+        img.referrerPolicy = 'no-referrer';
+        img.addEventListener('error', () => {
+          n++;
+          if (n < urls.length) img.src = urls[n];
+          else { img.remove(); showText(); } // no animation available: use the built-in wiggle
+        });
+        img.src = urls[0];
+        holder.appendChild(img);
+      }
+      wrap.appendChild(holder);
+    });
+    return wrap;
+  }
+
   // ---- Reactions / delete ----
   async function reactTo(id, emoji) {
     try {
@@ -1060,7 +1139,12 @@ p.sub{font-size:12px;color:var(--sub);line-height:18px;margin:0}
         thumb.addEventListener('click', (e) => { e.stopPropagation(); openLightbox(imgSrc); });
         bubble.appendChild(thumb);
       }
-      if (m.text) {
+      const bigList = !m.image ? emojiOnlyList(m.text) : null;
+      if (bigList) {
+        const isNew = !poppedIds.has(m.id);
+        poppedIds.add(m.id);
+        bubble.appendChild(buildBigEmoji(bigList, isNew));
+      } else if (m.text) {
         const textEl = document.createElement('div');
         textEl.className = m.image ? 'caption' : '';
         appendLinkified(textEl, m.text);
