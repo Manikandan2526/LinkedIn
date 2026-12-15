@@ -14,7 +14,8 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-const DATA_DIR = path.join(__dirname, 'data');
+//const DATA_DIR = path.join(__dirname, 'data'); // note this code need to uncomment if folder path is different.
+const DATA_DIR = '/data'; 
 const IMAGES_DIR = path.join(DATA_DIR, 'images');
 const MSG_FILE = path.join(DATA_DIR, 'messages.txt');
 const PRESENCE_FILE = path.join(DATA_DIR, 'presence.txt');
