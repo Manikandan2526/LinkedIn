@@ -635,18 +635,15 @@ p.sub{font-size:12px;color:var(--sub);line-height:18px;margin:0}
   });
   applySize(getStoredSize());
 
-  // ---- Notifications (sound + browser notification) ----
+  // ---- New message sound (no browser notifications, for privacy) ----
   let audioCtx = null;
-  function unlockAudioAndNotifications() {
+  function unlockAudio() {
     try {
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === 'suspended') audioCtx.resume();
     } catch (e) {}
-    try {
-      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-    } catch (e) {}
   }
-  document.addEventListener('click', unlockAudioAndNotifications, { once: true });
+  document.addEventListener('click', unlockAudio, { once: true });
 
   function beep() {
     try {
@@ -668,13 +665,6 @@ p.sub{font-size:12px;color:var(--sub);line-height:18px;margin:0}
   function notifyIncoming(newIncoming) {
     if (!newIncoming.length) return;
     beep();
-    try {
-      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        const last = newIncoming[newIncoming.length - 1];
-        const n = new Notification(last.sender, { body: last.text || '📷 Photo', tag: 'just-us-msg' });
-        n.onclick = () => { window.focus(); n.close(); };
-      }
-    } catch (e) {}
   }
 
   // ---- Screens / login ----
