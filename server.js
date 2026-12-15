@@ -1,6 +1,7 @@
 // Just Us — tiny backend
 // Stores everything in plain text (JSON) files on disk. No database.
 // Files: data/messages.txt, data/presence.txt, data/seen.txt
+// Typing status is kept in memory only (it's short-lived).
 
 const express = require('express');
 const cors = require('cors');
@@ -15,7 +16,7 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 //const DATA_DIR = path.join(__dirname, 'data'); // note this code need to uncomment if folder path is different.
-const DATA_DIR = '/data'; 
+const DATA_DIR = '/data';
 const IMAGES_DIR = path.join(DATA_DIR, 'images');
 const MSG_FILE = path.join(DATA_DIR, 'messages.txt');
 const PRESENCE_FILE = path.join(DATA_DIR, 'presence.txt');
@@ -25,8 +26,8 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
 
 // ---- Daily password ----
 // Change this each day and tell the other person. Case-insensitive.
-// Today's password:
-const DAILY_PASSWORD = 'pussy';
+// You can also set it without editing code: DAILY_PASSWORD=yourword node server.js
+const DAILY_PASSWORD = process.env.DAILY_PASSWORD || 'pussy';
 
 app.use('/images', express.static(IMAGES_DIR));
 
@@ -70,10 +71,8 @@ async function readJsonFile(file, fallback) {
   }
 }
 async function writeJsonFile(file, data) {
-  // Write to a temp file in the same directory, then rename it into place.
-  // A rename is atomic on the same filesystem, so a concurrent read of
-  // `file` can never observe a half-written / truncated JSON file
-  // (which is what caused the chat to sometimes render as "empty").
+  // Write to a temp file, then rename it into place (atomic), so a concurrent
+  // read can never see a half-written JSON file.
   const tmpFile = file + '.tmp-' + crypto.randomUUID();
   await fs.writeFile(tmpFile, JSON.stringify(data, null, 2));
   await fs.rename(tmpFile, file);
@@ -91,16 +90,14 @@ app.get('/api/messages', async (req, res) => {
 app.post('/api/messages', async (req, res) => {
   const { sender, text, image, replyTo } = req.body || {};
   const cleanText = typeof text === 'string' ? text.trim().slice(0, 1000) : '';
-  const cleanImage = typeof image === 'string' ? image : null;
+  const cleanImage = typeof image === 'string' ? path.basename(image) : null;
   if (!isValidUser(sender) || (!cleanText && !cleanImage)) {
     return res.status(400).json({ error: 'sender must be Tom or Jerry, and text or image is required' });
   }
   await queued(async () => {
     const all = await readJsonFile(MSG_FILE, []);
 
-    // Look up the message being replied to server-side and store a small,
-    // frozen snapshot of it — so the quote still makes sense even if the
-    // original is later edited or cleared.
+    // Store a small frozen snapshot of the message being replied to.
     let replySnapshot = null;
     if (typeof replyTo === 'string' && replyTo) {
       const original = all.find(m => m.id === replyTo);
@@ -118,11 +115,12 @@ app.post('/api/messages', async (req, res) => {
       id: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
       sender,
       text: cleanText,
-      image: cleanImage, // filename under /images/, or null
+      image: cleanImage,
       ts: Date.now(),
       edited: false,
       editedAt: null,
       replyTo: replySnapshot,
+      reactions: {},
       clearedBy: []
     });
     await writeJsonFile(MSG_FILE, all);
@@ -147,6 +145,52 @@ app.post('/api/messages/edit', async (req, res) => {
     msg.text = cleanText;
     msg.edited = true;
     msg.editedAt = Date.now();
+    await writeJsonFile(MSG_FILE, all);
+    result = { ok: true };
+  });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// Delete (unsend) a message for everyone. Only the original sender may do this.
+app.post('/api/messages/delete', async (req, res) => {
+  const { id, sender } = req.body || {};
+  if (!isValidUser(sender) || !id) {
+    return res.status(400).json({ ok: false, error: 'sender must be Tom or Jerry, and id is required' });
+  }
+  let result = { ok: false, error: 'Message not found' };
+  await queued(async () => {
+    const all = await readJsonFile(MSG_FILE, []);
+    const idx = all.findIndex(m => m.id === id);
+    if (idx < 0) return;
+    if (all[idx].sender !== sender) { result = { ok: false, error: 'You can only delete your own messages' }; return; }
+    const [removed] = all.splice(idx, 1);
+    await writeJsonFile(MSG_FILE, all);
+    if (removed.image) {
+      await fs.unlink(path.join(IMAGES_DIR, path.basename(removed.image))).catch(() => {});
+    }
+    result = { ok: true };
+  });
+  if (!result.ok) return res.status(400).json(result);
+  res.json(result);
+});
+
+// Toggle a reaction. Calling it again with the same emoji removes it.
+app.post('/api/messages/react', async (req, res) => {
+  const { id, user, emoji } = req.body || {};
+  if (!isValidUser(user) || !id || typeof emoji !== 'string' || !emoji || emoji.length > 16) {
+    return res.status(400).json({ ok: false, error: 'user, id and a short emoji are required' });
+  }
+  let result = { ok: false, error: 'Message not found' };
+  await queued(async () => {
+    const all = await readJsonFile(MSG_FILE, []);
+    const msg = all.find(m => m.id === id);
+    if (!msg) return;
+    if (!msg.reactions || typeof msg.reactions !== 'object') msg.reactions = {};
+    const users = Array.isArray(msg.reactions[emoji]) ? msg.reactions[emoji] : [];
+    const i = users.indexOf(user);
+    if (i >= 0) users.splice(i, 1); else users.push(user);
+    if (users.length) msg.reactions[emoji] = users; else delete msg.reactions[emoji];
     await writeJsonFile(MSG_FILE, all);
     result = { ok: true };
   });
@@ -183,7 +227,7 @@ app.post('/api/clear', async (req, res) => {
       });
     await writeJsonFile(MSG_FILE, updated);
     await Promise.all(toDelete.map(filename =>
-      fs.unlink(path.join(IMAGES_DIR, filename)).catch(() => {})
+      fs.unlink(path.join(IMAGES_DIR, path.basename(filename))).catch(() => {})
     ));
   });
   res.json({ ok: true });
@@ -207,8 +251,21 @@ app.get('/api/presence', async (req, res) => {
   res.json(presence);
 });
 
+// ---- Typing indicator (in memory only) ----
+// { "Tom": 1234567890, "Jerry": 1234567890 } — last time each user typed.
+
+const typingAt = {};
+
+app.post('/api/typing', (req, res) => {
+  const { user } = req.body || {};
+  if (!isValidUser(user)) return res.status(400).json({ error: 'user must be Tom or Jerry' });
+  typingAt[user] = Date.now();
+  res.json({ ok: true });
+});
+
+app.get('/api/typing', (req, res) => res.json(typingAt));
+
 // ---- Seen / read receipts ----
-// Records, per user, the id of the newest message they've viewed and when.
 // { "Tom": { "lastSeenId": "...", "seenAt": 1234567890 }, "Jerry": {...} }
 
 app.post('/api/seen', async (req, res) => {
@@ -230,9 +287,6 @@ app.get('/api/seen', async (req, res) => {
 });
 
 // ---- Password gate ----
-// Checked once per device per day on the client before it lets someone
-// pick Tom or Jerry. Kept server-side so the password isn't just sitting
-// in the page source.
 
 app.post('/api/verify-password', (req, res) => {
   const { password } = req.body || {};
